@@ -106,11 +106,12 @@
 
   let selectedTjaPaths: Record<number, string> = $state({});
   let discarded: Record<number, boolean> = $state({});
-  let customQueries: Record<number, string> = $state({});
+  let customSearches: Record<number, string> = $state({});
   let processing = $state(false);
   let showOnlyUnprocessed = $state(false);
+  let candidateCount = $state(5);
 
-  function processData() {
+  function migrate() {
     processing = true;
     setTimeout(() => {
       try {
@@ -124,14 +125,14 @@
         const processed: typeof results = [];
         selectedTjaPaths = {};
         discarded = {};
-        customQueries = {};
+        customSearches = {};
 
         for (const [key, result] of storageData) {
           const [dirname, difficulty] = key.split("/");
           const oldTitle = getTitleFromOldDirname(dirname);
-          const candidates = findClosestTitles(oldTitle);
+          const candidates = findClosestTitles(oldTitle, candidateCount);
 
-          processed.push({
+          const item = {
             id: processed.length,
             key,
             dirname,
@@ -139,7 +140,13 @@
             oldTitle,
             result,
             candidates,
-          });
+          };
+          processed.push(item);
+
+          const perfectMatches = candidates.filter((c) => c.distance === 0);
+          if (perfectMatches.length === 1) {
+            selectedTjaPaths[item.id] = perfectMatches[0].tjaPath;
+          }
         }
 
         for (const fav of favoritesData) {
@@ -147,9 +154,9 @@
             ? fav.split("/")
             : [fav, ""];
           const oldTitle = getTitleFromOldDirname(dirname);
-          const candidates = findClosestTitles(oldTitle);
+          const candidates = findClosestTitles(oldTitle, candidateCount);
 
-          processed.push({
+          const item = {
             id: processed.length,
             key: fav,
             dirname,
@@ -158,7 +165,13 @@
             result: undefined,
             candidates,
             isFavorite: true,
-          });
+          };
+          processed.push(item);
+
+          const perfectMatches = candidates.filter((c) => c.distance === 0);
+          if (perfectMatches.length === 1) {
+            selectedTjaPaths[item.id] = perfectMatches[0].tjaPath;
+          }
         }
 
         results = processed;
@@ -170,19 +183,19 @@
     }, 50);
   }
 
-  function searchCustom(idx: number) {
-    const query = customQueries[idx] || results[idx].oldTitle;
-    const candidates = findClosestTitles(query);
+  function searchCandidates(idx: number) {
+    const query = customSearches[idx] || results[idx].oldTitle;
+    const candidates = findClosestTitles(query, candidateCount);
     results[idx].candidates = candidates;
   }
 
-  function buildConvertedJson(): string {
+  function generateOutput(): string {
     const favorites: string[] = [];
-    const legacyResults: any[] = [];
+    const convertedResults: any[] = [];
 
     for (const r of results) {
       if (discarded[r.id]) continue;
-      const tjaPath = customQueries[r.id] || selectedTjaPaths[r.id];
+      const tjaPath = customSearches[r.id] || selectedTjaPaths[r.id];
       if (!tjaPath) continue;
 
       if (r.isFavorite) {
@@ -190,7 +203,7 @@
       } else if (r.result) {
         if (r.result.version === 2) {
           const res = r.result as ResultV2;
-          legacyResults.push({
+          convertedResults.push({
             score: res.score,
             good: res.good,
             ok: res.ok,
@@ -202,7 +215,7 @@
             difficulty: parseInt(r.difficulty),
           });
         } else {
-          legacyResults.push({
+          convertedResults.push({
             ...r.result,
             version: 1,
             tjaPath,
@@ -215,13 +228,13 @@
     const output = {
       version: 1,
       favorites,
-      results: legacyResults,
+      results: convertedResults,
     };
 
     return `localStorage.setItem("taiko", JSON.stringify(${JSON.stringify(output, null, 2)}));`;
   }
 
-  function getOverview() {
+  function getStats() {
     const resultsCount = results.filter((r) => !r.isFavorite).length;
     const favoritesCount = results.filter((r) => r.isFavorite).length;
     const resultsDone = results.filter(
@@ -239,7 +252,7 @@
     return { resultsDone, resultsCount, favoritesDone, favoritesCount };
   }
 
-  let overview = $derived(getOverview());
+  let overview = $derived(getStats());
   let filteredResults = $derived(
     showOnlyUnprocessed
       ? results.filter((_, idx) => !discarded[idx] && !selectedTjaPaths[idx])
@@ -252,17 +265,17 @@
 
   <div class="inputs">
     <div class="input-group">
-      <label for="storage-old">Storage（結果JSON）</label>
+      <label for="storage-old">プレイ結果</label>
       <textarea
         id="storage-old"
         bind:value={storageOldInput}
-        placeholder="StorageのJSONデータを貼り付け..."
+        placeholder="プレイ結果のJSONデータを貼り付け..."
         rows="10"
       ></textarea>
     </div>
 
     <div class="input-group">
-      <label for="favorites">お気に入り（ディレクトリ名の配列）</label>
+      <label for="favorites">お気に入り</label>
       <textarea
         id="favorites"
         bind:value={favoritesInput}
@@ -272,13 +285,19 @@
     </div>
   </div>
 
-  <button class="process-btn" onclick={processData} disabled={processing}>
-    {processing ? "処理中..." : "処理"}
-  </button>
+  <div class="controls">
+    <label>
+      <input type="number" bind:value={candidateCount} min="1" max="10" />
+      件表示
+    </label>
+    <button class="action-btn" onclick={migrate} disabled={processing}>
+      {processing ? "処理中..." : "処理"}
+    </button>
+  </div>
 
   {#if results.length > 0}
     <div class="overview">
-      <span>結果: {overview.resultsDone} / {overview.resultsCount}</span>
+      <span>プレイ結果: {overview.resultsDone} / {overview.resultsCount}</span>
       <span>
         お気に入り: {overview.favoritesDone} / {overview.favoritesCount}
       </span>
@@ -311,9 +330,9 @@
               type="text"
               class="custom-query"
               placeholder="カスタム検索..."
-              bind:value={customQueries[item.id]}
+              bind:value={customSearches[item.id]}
               disabled={discarded[item.id]}
-              oninput={() => searchCustom(item.id)}
+              oninput={() => searchCandidates(item.id)}
             />
           </div>
           <div class="matches">
@@ -346,12 +365,12 @@
         <span>変換結果</span>
         <button
           class="copy-btn"
-          onclick={() => navigator.clipboard.writeText(buildConvertedJson())}
+          onclick={() => navigator.clipboard.writeText(generateOutput())}
         >
           コピー
         </button>
       </div>
-      <pre>{buildConvertedJson()}</pre>
+      <pre>{generateOutput()}</pre>
     </div>
   {/if}
 </main>
@@ -396,7 +415,27 @@
     }
   }
 
-  .process-btn {
+  .controls {
+    display: flex;
+    gap: $spacing-md;
+    align-items: center;
+    margin-bottom: $spacing-lg;
+
+    input[type="number"] {
+      padding: $spacing-sm $spacing-md;
+      font-size: $font-size-base;
+      border: 1px solid $color-border;
+      border-radius: $border-radius-sm;
+      width: 60px;
+
+      &:focus {
+        outline: none;
+        border-color: $color-primary;
+      }
+    }
+  }
+
+  .action-btn {
     padding: $spacing-md $spacing-lg;
     font-size: $font-size-lg;
     background: $color-primary;
