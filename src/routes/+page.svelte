@@ -9,6 +9,8 @@
     ok: number;
     badOrMiss: number;
     roll: number;
+    tjaPath: string;
+    difficulty: number;
   };
 
   type ResultV2 = {
@@ -19,20 +21,11 @@
     badOrMiss: number;
     roll: number;
     cleared: boolean;
-  };
-
-  type LegacyResult = {
     tjaPath: string;
     difficulty: number;
-  } & (ResultV1 | ResultV2);
-
-  type StorageOld = [string, ResultV1 | ResultV2][];
-
-  type StorageNew = {
-    version: 1;
-    favoriteTjaPaths: string[];
-    legacyResults: LegacyResult[];
   };
+
+  type Storage = [string, ResultV1 | ResultV2][];
 
   type SongsJsonChart = { difficulty: number; level: number };
   type SongsJsonEntry = { title: string; charts: SongsJsonChart[] };
@@ -57,7 +50,7 @@
     dirname: string;
     difficulty: string;
     oldTitle: string;
-    result: ResultV1 | ResultV2 | null;
+    result: ResultV1 | ResultV2 | undefined;
     candidates: {
       tjaPath: string;
       title: string;
@@ -121,7 +114,7 @@
     processing = true;
     setTimeout(() => {
       try {
-        const storageData: StorageOld = storageOldInput
+        const storageData: Storage = storageOldInput
           ? JSON.parse(storageOldInput)
           : [];
         const favoritesData: string[] = favoritesInput
@@ -162,7 +155,7 @@
             dirname,
             difficulty,
             oldTitle,
-            result: null,
+            result: undefined,
             candidates,
             isFavorite: true,
           });
@@ -184,8 +177,8 @@
   }
 
   function buildConvertedJson(): string {
-    const favoriteTjaPaths: string[] = [];
-    const legacyResults: LegacyResult[] = [];
+    const favorites: string[] = [];
+    const legacyResults: any[] = [];
 
     for (const r of results) {
       if (discarded[r.id]) continue;
@@ -193,23 +186,39 @@
       if (!tjaPath) continue;
 
       if (r.isFavorite) {
-        favoriteTjaPaths.push(tjaPath);
+        favorites.push(tjaPath);
       } else if (r.result) {
-        legacyResults.push({
-          tjaPath,
-          difficulty: parseInt(r.difficulty),
-          ...r.result,
-        });
+        if (r.result.version === 2) {
+          const res = r.result as ResultV2;
+          legacyResults.push({
+            score: res.score,
+            good: res.good,
+            ok: res.ok,
+            badOrMiss: res.badOrMiss,
+            roll: res.roll,
+            version: 2,
+            cleared: res.cleared,
+            tjaPath,
+            difficulty: parseInt(r.difficulty),
+          });
+        } else {
+          legacyResults.push({
+            ...r.result,
+            version: 1,
+            tjaPath,
+            difficulty: parseInt(r.difficulty),
+          });
+        }
       }
     }
 
-    const output: StorageNew = {
+    const output = {
       version: 1,
-      favoriteTjaPaths,
-      legacyResults,
+      favorites,
+      results: legacyResults,
     };
 
-    return `localStorage.setItem('TODO', JSON.stringify(${JSON.stringify(output, null, 2)}));`;
+    return `localStorage.setItem("taiko", JSON.stringify(${JSON.stringify(output, null, 2)}));`;
   }
 
   function getOverview() {
@@ -243,11 +252,11 @@
 
   <div class="inputs">
     <div class="input-group">
-      <label for="storage-old">StorageOld（結果JSON）</label>
+      <label for="storage-old">Storage（結果JSON）</label>
       <textarea
         id="storage-old"
         bind:value={storageOldInput}
-        placeholder="StorageOldのJSONデータを貼り付け..."
+        placeholder="StorageのJSONデータを貼り付け..."
         rows="10"
       ></textarea>
     </div>
